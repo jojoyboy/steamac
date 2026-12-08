@@ -1,0 +1,45 @@
+#!/bin/bash
+# steamac: ExecStartPre of steam.service. Applies low-memory environment defaults
+# via systemd user environment (instead of gfx.txt) so per-game launch options win.
+# Test overrides: STEAMAC_CMDLINE, STEAMAC_MEMINFO, STEAMAC_STATE_DIR, STEAMAC_SYSTEMCTL.
+set -euo pipefail
+
+CMDLINE=${STEAMAC_CMDLINE:-/proc/cmdline}
+MEMINFO=${STEAMAC_MEMINFO:-/proc/meminfo}
+STATE_DIR=${STEAMAC_STATE_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/steamac}
+MARKER="$STATE_DIR/low-mem-dxvk"
+SYSTEMCTL=${STEAMAC_SYSTEMCTL:-systemctl}
+LOW_MEM_KIB=4718592
+DEFAULT_DXVK="dxvk.numCompilerThreads = 1;"
+
+low_mem_enabled() {
+    local cmdline
+    cmdline=$(cat "$CMDLINE" 2>/dev/null || true)
+    if [[ $cmdline =~ (^|[[:space:]])steamac\.low_mem=0($|[[:space:]]) ]]; then
+        return 1
+    fi
+    if [[ $cmdline =~ (^|[[:space:]])steamac\.low_mem=1($|[[:space:]]) ]]; then
+        return 0
+    fi
+    local kib
+    kib=$(awk '/^MemTotal:/ { print $2; exit }' "$MEMINFO" 2>/dev/null || true)
+    [[ $kib =~ ^[0-9]+$ ]] && (( kib <= LOW_MEM_KIB ))
+}
+
+current_env=$("$SYSTEMCTL" --user show-environment 2>/dev/null || true)
+has_dxvk=$(printf '%s\n' "$current_env" | awk -F= '$1 == "DXVK_CONFIG" { print substr($0, index($0, "=") + 1); exit }')
+
+if low_mem_enabled; then
+    if [[ -z $has_dxvk ]]; then
+        mkdir -p "$STATE_DIR"
+        "$SYSTEMCTL" --user set-environment "DXVK_CONFIG=$DEFAULT_DXVK"
+        : > "$MARKER"
+    fi
+else
+    if [[ -f $MARKER ]]; then
+        if [[ $has_dxvk == "$DEFAULT_DXVK" ]]; then
+            "$SYSTEMCTL" --user unset-environment DXVK_CONFIG || true
+        fi
+        rm -f "$MARKER"
+    fi
+fi

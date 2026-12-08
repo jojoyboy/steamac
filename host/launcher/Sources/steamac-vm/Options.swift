@@ -66,7 +66,8 @@ struct Options {
     }
     /// Settings > Advanced, --cpus / --mem, else automatic for this Mac (VMSizing; applySettings).
     var cpus = VMSizing.autoCPUs(.current)
-    var memMiB = VMSizing.autoMemMiB(.current)
+    var lowMemory = VMSizing.Host.current.isLowMemory
+    var memMiB = VMSizing.autoMemMiB(.current, lowMemory: VMSizing.Host.current.isLowMemory)
     var cpusSource = VMSizing.Source.auto
     var memSource = VMSizing.Source.auto
     /// --cmdline steamac.gpu_mib=N overrides both renderer and guest reporting for tests.
@@ -180,7 +181,7 @@ struct Options {
                       [--no-crash-reports] [--steam-client frame|deck|deckbeta]
                       [--vulkan-driver moltenvk|kosmickrisp] [--lan-remote-play | --no-lan-remote-play]
                       [--wmtr-lib PATH | --no-wmtr] [--no-free-page-replace]
-                      [--no-memory-reclaim]
+                      [--no-memory-reclaim] [--low-memory | --no-low-memory]
            steamac-vm --selftest-display [--headless] [--selftest-out DIR] [--display WxH]
            steamac-vm --selftest-overlay [--selftest-out DIR] [--display WxH]
            steamac-vm --overlay-preview [--display WxH]
@@ -295,6 +296,9 @@ struct Options {
       --no-memory-reclaim  SteamOS keeps its page cache; by default, while macOS is under memory pressure
                            and no game runs (also 15 s after the last game quits), it drops it and
                            compacts memory, so free page reporting gives that RAM back to the Mac
+      --low-memory         enable 8 GB memory optimizations (3.5 GiB auto RAM on 8 GB Macs, zram + sysctl
+                           tuning, single-threaded shader precache, faster reclaim); default: on <= 8 GB Macs
+      --no-low-memory      disable low-memory optimizations for this run
 
     Creating a SteamOS disk (no Docker; the same code as Settings > Advanced "Create New Disk…"):
       --create-disk PATH   download the signed SteamOS bundle of the branch (default: the saved setting,
@@ -455,6 +459,8 @@ struct Options {
             case "--no-wmtr": o.wmtrLibrary = nil
             case "--no-free-page-replace": o.freePageReplace = false
             case "--no-memory-reclaim": o.memoryReclaim = false
+            case "--low-memory": o.lowMemory = true
+            case "--no-low-memory": o.lowMemory = false
             case "--shm-mib": o.shmMiB = try int(a)
             case "--gpu-flags":
                 let v = try value(a)
@@ -582,6 +588,7 @@ struct Options {
             add("steamac.steam_client", o.steamClient.rawValue)
             add("steamac.gfx", o.wmtrLibrary == nil ? "vulkan" : "dxmt")
             add("steamac.gpu_mib", String(VMSizing.gpuBudgetMiB(memMiB: o.memMiB)))
+            add("steamac.low_mem", o.lowMemory ? "1" : "0")
             add("steamac.share", o.share == nil ? nil : o.shareMount)
             add("steamac.share_library", o.share != nil && o.shareLibrary ? "1" : nil)
             if o.macTime {
@@ -611,6 +618,11 @@ struct Options {
             cpus = VMSizing.autoCPUs(.current)
             cpusSource = .auto
         }
+        if given("--low-memory") || given("--no-low-memory") {
+            ov[.lowMemoryMode] = lowMemory ? "--low-memory" : "--no-low-memory"
+        } else {
+            lowMemory = s.lowMemoryMode.isEnabled(for: .current)
+        }
         if given("--mem") {
             ov[.memMiB] = "--mem \(memMiB)"
             memSource = .flag
@@ -618,7 +630,7 @@ struct Options {
             memMiB = max(1024, s.memMiB)
             memSource = .settings
         } else {
-            memMiB = VMSizing.autoMemMiB(.current)
+            memMiB = VMSizing.autoMemMiB(.current, lowMemory: lowMemory)
             memSource = .auto
         }
         if given("--no-ssh") {

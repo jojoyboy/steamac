@@ -1,0 +1,96 @@
+#!/bin/bash
+# steamac: tune guest VM memory and zram swap when booted on a low-memory host
+# (steamac.low_mem=1, or MemTotal <= 4.5 GiB when steamac.low_mem=0 is not set).
+# Invoked once at boot as root by fx-low-memory.service.
+# Test overrides: STEAMAC_CMDLINE, STEAMAC_MEMINFO, STEAMAC_SWAPS, STEAMAC_SYSCTL_DIR,
+# STEAMAC_ZRAM_DEV, STEAMAC_ZRAM_SYS, STEAMAC_MKSWAP, STEAMAC_SWAPON, STEAMAC_ALLOW_FAKE_ZRAM.
+set -euo pipefail
+
+CMDLINE=${STEAMAC_CMDLINE:-/proc/cmdline}
+MEMINFO=${STEAMAC_MEMINFO:-/proc/meminfo}
+SWAPS=${STEAMAC_SWAPS:-/proc/swaps}
+SYSCTL_DIR=${STEAMAC_SYSCTL_DIR:-/proc/sys/vm}
+ZRAM_DEV=${STEAMAC_ZRAM_DEV:-/dev/zram0}
+ZRAM_SYS=${STEAMAC_ZRAM_SYS:-/sys/block/zram0}
+MKSWAP_BIN=${STEAMAC_MKSWAP:-mkswap}
+SWAPON_BIN=${STEAMAC_SWAPON:-swapon}
+LOW_MEM_KIB=4718592 # 4.5 GiB
+
+log() { echo "low-memory-tune: $*" >&2; }
+
+mem_total_kib() {
+    awk '/^MemTotal:/ { print $2; exit }' "$MEMINFO" 2>/dev/null || true
+}
+
+low_mem_enabled() {
+    local cmdline
+    cmdline=$(cat "$CMDLINE" 2>/dev/null || true)
+    if [[ $cmdline =~ (^|[[:space:]])steamac\.low_mem=0($|[[:space:]]) ]]; then
+        return 1
+    fi
+    if [[ $cmdline =~ (^|[[:space:]])steamac\.low_mem=1($|[[:space:]]) ]]; then
+        return 0
+    fi
+    local kib
+    kib=$(mem_total_kib)
+    [[ $kib =~ ^[0-9]+$ ]] && (( kib <= LOW_MEM_KIB ))
+}
+
+write_sysctl() {
+    local name=$1 value=$2 path="$SYSCTL_DIR/$1"
+    [[ -w $path ]] || return 1
+    printf '%s\n' "$value" > "$path" 2>/dev/null
+}
+
+configure_zram() {
+    if [[ ! -b $ZRAM_DEV ]] && [[ ${STEAMAC_ALLOW_FAKE_ZRAM:-0} != 1 || ! -e $ZRAM_DEV ]]; then
+        return 0
+    fi
+    if [[ -r $SWAPS ]] && grep -qE "^${ZRAM_DEV}([[:space:]]|$)" "$SWAPS"; then
+        log "$ZRAM_DEV already active in $SWAPS"
+        return 0
+    fi
+    [[ -d $ZRAM_SYS && -w $ZRAM_SYS/disksize ]] || return 0
+    local kib mib zram_mib bytes algos=""
+    kib=$(mem_total_kib)
+    if [[ $kib =~ ^[0-9]+$ && $kib -gt 0 ]]; then
+        mib=$((kib / 1024))
+        zram_mib=$((mib / 2))
+        (( zram_mib < 1024 )) && zram_mib=1024
+        (( zram_mib > 2048 )) && zram_mib=2048
+    else
+        zram_mib=1536
+    fi
+    bytes=$((zram_mib * 1024 * 1024))
+    if [[ -r $ZRAM_SYS/comp_algorithm && -w $ZRAM_SYS/comp_algorithm ]]; then
+        algos=$(cat "$ZRAM_SYS/comp_algorithm" 2>/dev/null || true)
+        if [[ $algos == *zstd* ]]; then
+            printf 'zstd\n' > "$ZRAM_SYS/comp_algorithm" 2>/dev/null || true
+        elif [[ $algos == *lz4* ]]; then
+            printf 'lz4\n' > "$ZRAM_SYS/comp_algorithm" 2>/dev/null || true
+        fi
+    fi
+    if [[ -w $ZRAM_SYS/reset ]]; then
+        printf '1\n' > "$ZRAM_SYS/reset" 2>/dev/null || true
+    fi
+    printf '%s\n' "$bytes" > "$ZRAM_SYS/disksize"
+    if "$MKSWAP_BIN" -L steamac-zram "$ZRAM_DEV" >/dev/null 2>&1 && "$SWAPON_BIN" -p 100 "$ZRAM_DEV" >/dev/null 2>&1; then
+        log "enabled ${zram_mib} MiB zram swap on $ZRAM_DEV"
+    else
+        log "failed to enable swap on $ZRAM_DEV (continuing)"
+    fi
+}
+
+if ! low_mem_enabled; then
+    exit 0
+fi
+
+configure_zram
+
+if ! write_sysctl swappiness 120; then
+    write_sysctl swappiness 100 || true
+fi
+write_sysctl page-cluster 0 || true
+write_sysctl vfs_cache_pressure 200 || true
+write_sysctl watermark_scale_factor 200 || true
+log "applied low-memory VM sysctls"

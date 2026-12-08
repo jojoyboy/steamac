@@ -395,7 +395,7 @@ do {
     // Log bundles and compact-disk replies share fx.progress with BootProgress.
     let guestLogs = GuestLogs(port: progressPort)
     let diskCompact = DiskCompact(port: progressPort)
-    let memoryReclaim = MemoryReclaim(port: progressPort, automatic: options.memoryReclaim)
+    let memoryReclaim = MemoryReclaim(port: progressPort, automatic: options.memoryReclaim, lowMemory: options.lowMemory)
     progressPort.start { line in
         if guestLogs.handle(line) { return }
         if diskCompact.handle(line) { return }

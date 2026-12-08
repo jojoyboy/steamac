@@ -115,6 +115,12 @@ grep -q 'fx-progress-agent sleep suspend$' "$ST/usr/lib/systemd/system/systemd-s
     && grep -q '^PathExists=/home/steamos/.local/share/steamac/reclaim-request$' \
         "$ST/usr/lib/systemd/system/fx-reclaim-memory.path" \
     || { echo "[layer] fx-reclaim-memory (reclaim-memory script / path+service / multi-user wants) missing" >&2; exit 1; }
+# Low-memory boot tuning (zram + sysctl) and per-user DXVK compiler thread cap.
+[[ -x $ST/usr/lib/steamac/low-memory-tune && -x $ST/usr/lib/steamac/steam-low-mem-env ]] \
+    && [[ -f $ST/usr/lib/systemd/system/fx-low-memory.service ]] \
+    && [[ -L $ST/usr/lib/systemd/system/multi-user.target.wants/fx-low-memory.service ]] \
+    && grep -q '^ExecStart=/usr/lib/steamac/low-memory-tune$' "$ST/usr/lib/systemd/system/fx-low-memory.service" \
+    || { echo "[layer] fx-low-memory (low-memory-tune / steam-low-mem-env / service / multi-user wants) missing" >&2; exit 1; }
 
 # Sanity: the pieces the initramfs and the A/B flow depend on.
 for f in usr/bin/splctl usr/lib/rauc/post-install.sh usr/lib/steamac/kernelsetup.sh \
@@ -122,7 +128,8 @@ for f in usr/bin/splctl usr/lib/rauc/post-install.sh usr/lib/steamac/kernelsetup
          usr/lib/steamac/steam-shader-defaults usr/lib/steamac/steam-client usr/lib/steamac/steam-gfx-path \
          usr/lib/steamac/nested-desktop usr/lib/steamac/desktop-bin/kwin_wayland_wrapper \
          usr/lib/steamac/desktop-bin/steamosctl usr/lib/steamos/gamescope-session \
-         usr/lib/steamac/compact-disk usr/lib/steamac/reclaim-memory; do
+         usr/lib/steamac/compact-disk usr/lib/steamac/reclaim-memory \
+         usr/lib/steamac/low-memory-tune usr/lib/steamac/steam-low-mem-env; do
     [[ -x $ST/$f ]] || { echo "[layer] $f missing or not executable" >&2; exit 1; }
     bash -n "$ST/$f"
 done
@@ -142,7 +149,8 @@ grep -q 'ExecStartPre=/usr/lib/steamac/steam-client' "$ST/usr/lib/systemd/user/s
     || { echo "[layer] steam.service client setup or watcher missing" >&2; exit 1; }
 ls "$ST"/usr/lib/steamac/masks.d/*.list >/dev/null
 grep -q 'ExecStartPre=-/usr/lib/steamac/steam-gfx-path' "$ST/usr/lib/systemd/user/steam.service.d/50-steamac.conf" \
-    || { echo "[layer] steam-gfx-path (steam.service ExecStartPre) missing" >&2; exit 1; }
+    && grep -q 'ExecStartPre=-/usr/lib/steamac/steam-low-mem-env' "$ST/usr/lib/systemd/user/steam.service.d/50-steamac.conf" \
+    || { echo "[layer] steam-gfx-path / steam-low-mem-env (steam.service ExecStartPre) missing" >&2; exit 1; }
 
 # Manager drop-ins must survive staging (including the Venus merge). The
 # initramfs mounts this /usr before starting PID 1; no /etc modification needed.

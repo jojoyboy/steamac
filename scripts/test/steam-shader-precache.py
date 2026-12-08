@@ -121,6 +121,23 @@ class PrecacheTests(unittest.TestCase):
         self.assertTrue(precache.run_once(precache.load_state()))
         self.assertEqual(len(self.replayed()), 2)
 
+    def test_low_memory_caps_threads_and_defers_when_mem_available_is_low(self):
+        root = Path(self.tmp.name)
+        cmdline = root / "cmdline"
+        meminfo = root / "meminfo"
+        cmdline.write_text("console=hvc0 steamac.low_mem=1\n")
+        meminfo.write_text("MemTotal:        3670016 kB\nMemAvailable:    1048576 kB\n")
+        self.foz("2005010", "steam_pipeline_cache.foz")
+        with patch.dict(os.environ, {"STEAMAC_CMDLINE": str(cmdline), "STEAMAC_MEMINFO": str(meminfo)}):
+            self.assertTrue(precache.run_once(precache.load_state()))
+            (call,) = self.replayed()
+            args = call.split()
+            self.assertEqual(args[args.index("--num-threads") + 1], "1")
+            meminfo.write_text("MemTotal:        3670016 kB\nMemAvailable:     262144 kB\n")
+            self.foz("894020", "steam_pipeline_cache.foz")
+            self.assertFalse(precache.run_once(precache.load_state()))
+            self.assertEqual(len(self.replayed()), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -34,7 +34,7 @@ final class LauncherSettings: ObservableObject {
         // Streaming
         case streamingHost
         // Advanced
-        case cpus, memMiB, sshEnabled, sshPort, network, lanRemotePlay, diskImage, sharedFolder, sharedMount, sharedLibrary,
+        case cpus, memMiB, lowMemoryMode, sshEnabled, sshPort, network, lanRemotePlay, diskImage, sharedFolder, sharedMount, sharedLibrary,
              steamosBranch, steamClient, vulkanDriver, wmtr, wmtrLibrary
         // Shaders
         case shaderCacheGiB, asyncShaderCompile, shaderCompilesBackground
@@ -42,7 +42,7 @@ final class LauncherSettings: ObservableObject {
         var nextStart: Bool {
             switch self {
             case .openFullscreen, .dpiSource, .fixedDPI, .fixedWidthMM, .fixedHeightMM, .refreshRate,
-                 .windowWidth, .windowHeight, .windowSizePreset, .retinaResolution, .metalHUD, .soundEnabled, .cpus, .memMiB, .sshEnabled,
+                 .windowWidth, .windowHeight, .windowSizePreset, .retinaResolution, .metalHUD, .soundEnabled, .cpus, .memMiB, .lowMemoryMode, .sshEnabled,
                  .sshPort, .network, .lanRemotePlay,
                  .diskImage, .sharedFolder, .sharedMount, .sharedLibrary, .steamClient, .followMacTime, .vulkanDriver, .wmtr, .wmtrLibrary,
                  .asyncShaderCompile:
@@ -127,6 +127,21 @@ final class LauncherSettings: ObservableObject {
 
         /// Switching re-downloads the client (about 1 GB) on the next start.
         static let switchNote = String(localized: "Switching downloads the other client (about 1 GB) when Steam starts.")
+    }
+
+    /// Memory-saving tuning for unified-memory Macs (`steamac.low_mem=0|1`, 3.5 GiB auto RAM on
+    /// 8 GB Macs, faster page-cache reclaim, guest zram + single-threaded shader compilation).
+    enum LowMemoryMode: String, CaseIterable, Identifiable {
+        case auto, on, off
+        var id: String { rawValue }
+
+        func isEnabled(for host: VMSizing.Host = .current) -> Bool {
+            switch self {
+            case .auto: return host.isLowMemory
+            case .on: return true
+            case .off: return false
+            }
+        }
     }
 
     /// Host Vulkan driver behind Venus: virglrenderer, in the VM process, opens its dylib
@@ -381,6 +396,7 @@ final class LauncherSettings: ObservableObject {
     /// 0 = automatic (VMSizing: this Mac's performance cores / half its RAM); the key is then absent.
     @Published var cpus = 0 { didSet { saveSize(.cpus, cpus) } }
     @Published var memMiB = 0 { didSet { saveSize(.memMiB, memMiB) } }
+    @Published var lowMemoryMode = LowMemoryMode.auto { didSet { save(.lowMemoryMode, lowMemoryMode.rawValue) } }
     /// SSH into the guest (gvproxy forward + guest sshd; `steamac.ssh=0|1`). Off by default in
     /// release bundles (Info.plist SteamacReleaseDefaults), on for the dev launcher.
     @Published var sshEnabled = !AppBundle.releaseDefaults { didSet { save(.sshEnabled, sshEnabled) } }
@@ -491,6 +507,7 @@ final class LauncherSettings: ObservableObject {
         if let s = d.string(forKey: Key.soundLatency.rawValue).flatMap(Latency.init(rawValue:)) { soundLatency = s }
         int(.cpus, &cpus)
         int(.memMiB, &memMiB)
+        if let s = d.string(forKey: Key.lowMemoryMode.rawValue).flatMap(LowMemoryMode.init(rawValue:)) { lowMemoryMode = s }
         bool(.sshEnabled, &sshEnabled)
         int(.sshPort, &sshPort)
         bool(.network, &network)
@@ -581,6 +598,7 @@ final class LauncherSettings: ObservableObject {
         case .soundLatency: guard let v = Latency(rawValue: text) else { return false }; soundLatency = v
         case .cpus: guard let n = text == "auto" ? 0 : i, n >= 0 else { return false }; cpus = n
         case .memMiB: guard let n = text == "auto" ? 0 : i, n >= 0 else { return false }; memMiB = n
+        case .lowMemoryMode: guard let v = LowMemoryMode(rawValue: text) else { return false }; lowMemoryMode = v
         case .sshEnabled: guard let b else { return false }; sshEnabled = b
         case .sshPort: guard let i else { return false }; sshPort = i
         case .network: guard let b else { return false }; network = b
@@ -626,7 +644,7 @@ final class LauncherSettings: ObservableObject {
         stickDeadzone = fresh.stickDeadzone; soundEnabled = fresh.soundEnabled; soundOutputUID = fresh.soundOutputUID
         shaderCacheGiB = fresh.shaderCacheGiB
         soundVolume = fresh.soundVolume; soundMute = fresh.soundMute; soundLatency = fresh.soundLatency
-        cpus = fresh.cpus; memMiB = fresh.memMiB; sshEnabled = fresh.sshEnabled; sshPort = fresh.sshPort; network = fresh.network
+        cpus = fresh.cpus; memMiB = fresh.memMiB; lowMemoryMode = fresh.lowMemoryMode; sshEnabled = fresh.sshEnabled; sshPort = fresh.sshPort; network = fresh.network
         lanRemotePlay = fresh.lanRemotePlay
         streamingHost = fresh.streamingHost
         diskImage = fresh.diskImage; sharedFolder = fresh.sharedFolder; sharedMount = fresh.sharedMount
@@ -662,7 +680,7 @@ final class LauncherSettings: ObservableObject {
             .fixedWidthMM: dpiSource == .mm ? fixedWidthMM : 0, .fixedHeightMM: dpiSource == .mm ? fixedHeightMM : 0,
             .refreshRate: refreshRate, .windowWidth: windowWidth, .windowHeight: windowHeight,
             .windowSizePreset: windowSizePreset, .retinaResolution: retinaResolution, .metalHUD: metalHUD,
-            .soundEnabled: soundEnabled, .cpus: cpus, .memMiB: memMiB, .sshEnabled: sshEnabled, .sshPort: sshPort,
+            .soundEnabled: soundEnabled, .cpus: cpus, .memMiB: memMiB, .lowMemoryMode: lowMemoryMode.rawValue, .sshEnabled: sshEnabled, .sshPort: sshPort,
             .network: network, .lanRemotePlay: lanRemotePlay,
             .diskImage: diskImage, .sharedFolder: sharedFolder, .sharedMount: sharedMount, .sharedLibrary: sharedLibrary,
             .steamClient: steamClient.rawValue, .followMacTime: followMacTime,
@@ -682,6 +700,16 @@ final class LauncherSettings: ObservableObject {
         let now = nextStartSnapshot()
         return now[.windowWidth] != bootSnapshot[.windowWidth] || now[.windowHeight] != bootSnapshot[.windowHeight]
             || now[.windowSizePreset] != bootSnapshot[.windowSizePreset]
+    }
+
+    /// Apply 8 GB-friendly display & cache settings (720p + MetalFX upscaling + 2 GB shader store).
+    func applyLowMemoryDisplayPreset() {
+        windowSizePreset = "1280x720"
+        windowWidth = 1280
+        windowHeight = 720
+        retinaResolution = false
+        if Renderer.superResolutionSupported { superResolution = true }
+        shaderCacheGiB = 2
     }
 
     // MARK: per-game profiles

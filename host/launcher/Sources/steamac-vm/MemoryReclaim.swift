@@ -14,13 +14,19 @@ import QuartzCore
 /// its first heartbeat arrives (the Mac may already be short of memory at launch). Main thread only.
 final class MemoryReclaim {
     static let afterGame: TimeInterval = 15
+    static let lowMemoryAfterGame: TimeInterval = 3
     static let cooldown: TimeInterval = 120
+    static let lowMemoryCooldown: TimeInterval = 30
     static let timeout: TimeInterval = 150
 
     private let send: (String) -> Bool
     private let currentPressure: () -> String
     /// --no-memory-reclaim: only the control FIFO asks (no game-exit or pressure reclaims).
     private let automatic: Bool
+    /// Low-memory hosts reclaim sooner after game exit (even at normal pressure) and use a shorter cooldown.
+    private let lowMemory: Bool
+    private var effectiveAfterGame: TimeInterval { lowMemory ? Self.lowMemoryAfterGame : Self.afterGame }
+    private var effectiveCooldown: TimeInterval { lowMemory ? Self.lowMemoryCooldown : Self.cooldown }
     private var lastAlive: CFTimeInterval = 0
     private var lastRequest: CFTimeInterval = -.infinity
     private var pending: (id: String, reason: String, footprint: UInt64?)?
@@ -33,12 +39,13 @@ final class MemoryReclaim {
     private let schedule: (TimeInterval, DispatchWorkItem) -> Void
     private let now: () -> CFTimeInterval
 
-    convenience init(port: ProgressPort, automatic: Bool) {
+    convenience init(port: ProgressPort, automatic: Bool, lowMemory: Bool = false) {
         self.init(send: { port.send($0) }, currentPressure: { CrashReporting.HostMemory.pressureLevel() },
-                  automatic: automatic)
+                  automatic: automatic, lowMemory: lowMemory)
     }
 
     init(send: @escaping (String) -> Bool, currentPressure: @escaping () -> String, automatic: Bool = true,
+         lowMemory: Bool = false,
          now: @escaping () -> CFTimeInterval = { CACurrentMediaTime() },
          schedule: @escaping (TimeInterval, DispatchWorkItem) -> Void = {
              DispatchQueue.main.asyncAfter(deadline: .now() + $0, execute: $1)
@@ -46,6 +53,7 @@ final class MemoryReclaim {
         self.send = send
         self.currentPressure = currentPressure
         self.automatic = automatic
+        self.lowMemory = lowMemory
         self.now = now
         self.schedule = schedule
     }
@@ -108,11 +116,15 @@ final class MemoryReclaim {
             let work = DispatchWorkItem { [weak self] in
                 guard let self, self.games.isEmpty else { return }
                 let level = self.currentPressure()
+                if self.lowMemory {
+                    self.request("last game quit (low-memory host, pressure \(level))")
+                    return
+                }
                 guard Self.underPressure(level) else { return }
                 self.request("last game quit, host memory pressure \(level)")
             }
             afterGameWork = work
-            schedule(Self.afterGame, work)
+            schedule(effectiveAfterGame, work)
         default:
             break
         }
@@ -128,7 +140,7 @@ final class MemoryReclaim {
     func request(_ reason: String, force: Bool = false) {
         let now = now()
         guard pending == nil, agentRunning else { return }
-        guard force || now - lastRequest >= Self.cooldown else {
+        guard force || now - lastRequest >= effectiveCooldown else {
             // Inside the cooldown: ask once it ends if no game runs and the Mac is still short of memory.
             guard retryWork == nil else { return }
             let work = DispatchWorkItem { [weak self] in
@@ -139,7 +151,7 @@ final class MemoryReclaim {
                 self.request("\(reason), retried after the cooldown")
             }
             retryWork = work
-            schedule(lastRequest + Self.cooldown - now, work)
+            schedule(lastRequest + effectiveCooldown - now, work)
             return
         }
         let id = String(format: "%08x", arc4random())
@@ -245,6 +257,21 @@ final class MemoryReclaim {
         if !offSent.isEmpty { failures.append("memory reclaim: sent with --no-memory-reclaim: \(offSent)") }
         off.control()
         if offSent.count != 1 { failures.append("memory reclaim: control request not sent with --no-memory-reclaim: \(offSent)") }
+        // lowMemory: reclaims 3 s after game exit even at normal pressure, and uses the 30 s cooldown.
+        var lmClock: CFTimeInterval = 2000
+        var lmSent: [String] = []
+        var lmQueued: [(at: CFTimeInterval, work: DispatchWorkItem)] = []
+        let lm = MemoryReclaim(send: { lmSent.append($0); return true }, currentPressure: { "normal" },
+                               lowMemory: true, now: { lmClock }, schedule: { lmQueued.append((lmClock + $0, $1)) })
+        _ = lm.handle("alive 1")
+        lm.gameEvent(.start(appid: 570))
+        lm.gameEvent(.exit(appid: 570))
+        lmClock += lowMemoryAfterGame
+        while let i = lmQueued.indices.filter({ lmQueued[$0].at <= lmClock }).min(by: { lmQueued[$0].at < lmQueued[$1].at }) {
+            let item = lmQueued.remove(at: i)
+            if !item.work.isCancelled { item.work.perform() }
+        }
+        if lmSent.count != 1 { failures.append("memory reclaim: lowMemory game exit did not reclaim at normal pressure: \(lmSent)") }
         return failures
     }
 }

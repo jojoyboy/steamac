@@ -1270,10 +1270,11 @@ private struct AdvancedTab: View {
     @State private var mountText = ""
     @FocusState private var mountFocused: Bool
     static let maxCPUs = ProcessInfo.processInfo.activeProcessorCount
-    static let maxGiB = max(4, Int(ProcessInfo.processInfo.physicalMemory >> 30) - 4)
     static let host = VMSizing.Host.current
+    static let maxMemMiB = VMSizing.maxCustomMemMiB(host)
     static let autoCPUs = VMSizing.autoCPUs(host)
-    static let autoGiB = VMSizing.autoMemMiB(host) / 1024
+    private var effectiveLowMemory: Bool { settings.lowMemoryMode.isEnabled(for: AdvancedTab.host) }
+    private var autoMemMiB: Int { VMSizing.autoMemMiB(AdvancedTab.host, lowMemory: effectiveLowMemory) }
 
     /// The disk the next start boots (its generated SSH password is shown): Settings value, else
     /// the running VM's disk, else the default location.
@@ -1339,27 +1340,45 @@ private struct AdvancedTab: View {
                     }
                 }
                 Picker(selection: Binding(get: { settings.memMiB == 0 },
-                                          set: { settings.memMiB = $0 ? 0 : min(AdvancedTab.maxGiB, AdvancedTab.autoGiB) * 1024 })) {
-                    Text("Automatic (\(AdvancedTab.autoGiB) GB for this Mac)").tag(true)
+                                          set: { settings.memMiB = $0 ? 0 : min(AdvancedTab.maxMemMiB, autoMemMiB) })) {
+                    Text("Automatic (\(VMSizing.formatGiB(autoMemMiB)) GB for this Mac)").tag(true)
                     Text("Custom").tag(false)
                 } label: {
-                    Label2(title: "Memory", detail: String(localized: "Automatic: half of this Mac's RAM (4 to 16 GB). The Mac's GPU memory comes from the same RAM, so the rest stays with macOS and the games' graphics."),
+                    Label2(title: "Memory", detail: String(localized: "Automatic: half of this Mac's RAM (4 to 16 GB, or 3.5 GB with low-memory mode on 8 GB Macs). The Mac's GPU memory comes from the same RAM, so the rest stays with macOS and the games' graphics."),
                            now: false, key: .memMiB)
                 }
-                Text("GPU budget: \(VMSizing.gpuBudgetMiB(memMiB: settings.memMiB > 0 ? settings.memMiB : AdvancedTab.autoGiB * 1024, host: AdvancedTab.host)) MiB. macOS and driver reserve: \(VMSizing.hostReserveMiB(AdvancedTab.host)) MiB.")
+                Text("GPU budget: \(VMSizing.gpuBudgetMiB(memMiB: settings.memMiB > 0 ? settings.memMiB : autoMemMiB, host: AdvancedTab.host)) MiB. macOS and driver reserve: \(VMSizing.hostReserveMiB(AdvancedTab.host)) MiB.")
                     .font(.caption).foregroundStyle(.secondary)
                 if settings.memMiB > 0 {
-                    Stepper(value: Binding(get: { settings.memMiB / 1024 },
-                                           set: { settings.memMiB = min(AdvancedTab.maxGiB, max(2, $0)) * 1024 }),
-                            in: 2...AdvancedTab.maxGiB) {
+                    Stepper(value: Binding(get: { settings.memMiB },
+                                           set: { settings.memMiB = min(AdvancedTab.maxMemMiB, max(VMSizing.minCustomMemMiB, $0 / VMSizing.memStepMiB * VMSizing.memStepMiB)) }),
+                            in: VMSizing.minCustomMemMiB...AdvancedTab.maxMemMiB, step: VMSizing.memStepMiB) {
                         HStack {
                             Text("Custom memory")
                             Spacer()
-                            Text("\(settings.memMiB / 1024) GB").monospacedDigit()
+                            Text("\(VMSizing.formatGiB(settings.memMiB)) GB").monospacedDigit()
                         }
                     }
                     if let warning = VMSizing.memWarning(memMiB: settings.memMiB, host: AdvancedTab.host) {
                         SizeWarning(text: warning)
+                    }
+                }
+                Picker(selection: $settings.lowMemoryMode) {
+                    Text("Automatic (on for 8 GB Macs)").tag(LauncherSettings.LowMemoryMode.auto)
+                    Text("On").tag(LauncherSettings.LowMemoryMode.on)
+                    Text("Off").tag(LauncherSettings.LowMemoryMode.off)
+                } label: {
+                    Label2(title: "Low-memory optimizations",
+                           detail: String(localized: "Tunes VM memory (3.5 GB auto on 8 GB Macs), guest zram swap, single-threaded shader pre-caching, and faster memory reclamation to reduce swapping on 8 GB Macs."),
+                           now: false, key: .lowMemoryMode)
+                }
+                if AdvancedTab.host.isLowMemory {
+                    HStack {
+                        Label2(title: "8 GB display & shader preset",
+                               detail: String(localized: "Sets 1280 × 720 resolution with MetalFX upscaling and a 2 GB shader cache to save unified memory."),
+                               now: false)
+                        Spacer()
+                        Button("Apply") { settings.applyLowMemoryDisplayPreset() }
                     }
                 }
             }

@@ -101,6 +101,49 @@ enum SettingsSelfTest {
         return failures
     }
 
+    private static func lowMemorySelfCheck() -> [String] {
+        let domain = "es.fxgam.steamac.selftest-low-mem-\(UUID().uuidString)"
+        let previousDomain = getenv("STEAMAC_DEFAULTS_DOMAIN").map { String(cString: $0) }
+        setenv("STEAMAC_DEFAULTS_DOMAIN", domain, 1)
+        let settings = LauncherSettings()
+        defer {
+            settings.defaults.removePersistentDomain(forName: domain)
+            if let previousDomain { setenv("STEAMAC_DEFAULTS_DOMAIN", previousDomain, 1) }
+            else { unsetenv("STEAMAC_DEFAULTS_DOMAIN") }
+        }
+        var failures: [String] = []
+        func check(_ ok: Bool, _ name: String) {
+            if !ok { failures.append("low memory: \(name)") }
+        }
+        check(settings.lowMemoryMode == .auto, "default is auto")
+        check(LauncherSettings.Key.lowMemoryMode.nextStart, "key applies on next start")
+        check(settings.set("lowMemoryMode", "on") && settings.lowMemoryMode == .on, "debug set on")
+        check(LauncherSettings().lowMemoryMode == .on, "on is persisted")
+        check(!settings.set("lowMemoryMode", "invalid") && settings.lowMemoryMode == .on, "invalid value rejected")
+        settings.applyLowMemoryDisplayPreset()
+        check(settings.windowSizePreset == "1280x720" && settings.windowWidth == 1280 && settings.windowHeight == 720
+              && !settings.retinaResolution && settings.shaderCacheGiB == 2, "display preset")
+        let folder = NSTemporaryDirectory() + "steamac-low-mem-\(UUID().uuidString)"
+        do {
+            try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: false)
+            defer { try? FileManager.default.removeItem(atPath: folder) }
+            let boot = folder + "/boot"
+            try Data().write(to: URL(fileURLWithPath: boot))
+            let base = ["steamac-vm", "--kernel", boot, "--disk", boot, "--no-ssh",
+                        "--headless", "--frame-dump", "/dev/null", "--vulkan-driver", "moltenvk"]
+            let (onOpts, onOv) = try Options.resolve(base + ["--low-memory"], settings: settings)
+            check(onOpts.lowMemory && onOpts.cmdline.split(separator: " ").contains("steamac.low_mem=1"), "CLI --low-memory")
+            check(onOv[.lowMemoryMode] == "--low-memory", "CLI override note")
+            let (offOpts, offOv) = try Options.resolve(base + ["--no-low-memory"], settings: settings)
+            check(!offOpts.lowMemory && offOpts.cmdline.split(separator: " ").contains("steamac.low_mem=0"), "CLI --no-low-memory")
+            check(offOv[.lowMemoryMode] == "--no-low-memory", "CLI off override note")
+        } catch {
+            failures.append("low memory: \(error)")
+        }
+        log("selftest-settings: low memory: \(failures.isEmpty ? "ok" : "FAIL: \(failures.joined(separator: "; "))")")
+        return failures
+    }
+
     static func run(_ o: Options, overrides: [LauncherSettings.Key: String]) -> Never {
         let settings = LauncherSettings.shared
         let profileID = 2147483646
@@ -129,6 +172,7 @@ enum SettingsSelfTest {
             + SteamControllerRouting.selfCheck() + GenericHIDRouting.selfCheck() + PadPort.coalesceSelfCheck()
             + Ext4Probe.selfCheck() + DiskShrinker.selfCheck() + CreateDiskWindowController.firstRunSelfCheck() + CreateDiskModel.phaseSelfCheck()
             + sharedLibrarySelfCheck()
+            + lowMemorySelfCheck()
             + GameSessionTracker.selfCheck()
             + MemoryReclaim.selfCheck()
         var lowDPI = Options()

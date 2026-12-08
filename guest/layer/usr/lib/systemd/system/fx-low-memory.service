@@ -1,0 +1,14 @@
+# steamac: configure zram swap and VM reclaim sysctls on low-memory Macs.
+[Unit]
+Description=FX Steam Launcher low-memory tuning
+DefaultDependencies=no
+After=local-fs.target
+Before=sysinit.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/steamac/low-memory-tune
+
+[Install]
+WantedBy=multi-user.target

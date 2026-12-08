@@ -450,6 +450,22 @@
         }
       }
     },
+    "%@ GB" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ ГБ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ GB"
+          }
+        }
+      }
+    },
     "%@%% · %@ of %@ GB · %@ MB/s" : {
       "localizations" : {
         "en" : {
@@ -646,6 +662,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%lld/%lld · %lld%%"
+          }
+        }
+      }
+    },
+    "8 GB display & shader preset" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пресет экрана и шейдеров для 8 ГБ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "8 GB 内存显示与着色器预设"
           }
         }
       }
@@ -1239,18 +1271,34 @@
         }
       }
     },
-    "Automatic (%lld GB for this Mac)" : {
+    "Automatic (%@ GB for this Mac)" : {
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Автоматически (%lld ГБ для этого Mac)"
+            "value" : "Автоматически (%@ ГБ для этого Mac)"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "自动（此 Mac 为 %lld GB）"
+            "value" : "自动（此 Mac 为 %@ GB）"
+          }
+        }
+      }
+    },
+    "Automatic (on for 8 GB Macs)" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Автоматически (включено для Mac с 8 ГБ)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动（8 GB 内存 Mac 默认开启）"
           }
         }
       }
@@ -1271,18 +1319,18 @@
         }
       }
     },
-    "Automatic: half of this Mac's RAM (4 to 16 GB). The Mac's GPU memory comes from the same RAM, so the rest stays with macOS and the games' graphics." : {
+    "Automatic: half of this Mac's RAM (4 to 16 GB, or 3.5 GB with low-memory mode on 8 GB Macs). The Mac's GPU memory comes from the same RAM, so the rest stays with macOS and the games' graphics." : {
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Автоматически: половина ОЗУ этого Mac (от 4 до 16 ГБ). GPU Mac использует ту же ОЗУ, поэтому остальная память остаётся для macOS и графики игр."
+            "value" : "Автоматически: половина ОЗУ этого Mac (от 4 до 16 ГБ, или 3,5 ГБ в режиме низкой памяти на Mac с 8 ГБ). GPU Mac использует ту же ОЗУ, поэтому остальная память остаётся для macOS и графики игр."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "自动：此 Mac 内存的一半（4 至 16 GB）。Mac 的 GPU 与系统共用内存，其余内存留给 macOS 和游戏图形。"
+            "value" : "自动：此 Mac 内存的一半（4 至 16 GB，8 GB Mac 开启低内存模式时为 3.5 GB）。Mac 的 GPU 与系统共用内存，其余内存留给 macOS 和游戏图形。"
           }
         }
       }
@@ -4622,6 +4670,22 @@
         }
       }
     },
+    "Low-memory optimizations" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Оптимизация для малого ОЗУ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "低内存优化"
+          }
+        }
+      }
+    },
     "Lower = less latency; Safe avoids crackling under load." : {
       "localizations" : {
         "ru" : {
@@ -5339,6 +5403,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "关闭：客户机保持分辨率，画面缩放到窗口。"
+          }
+        }
+      }
+    },
+    "On" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вкл."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "开启"
           }
         }
       }
@@ -6902,6 +6982,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "配置 SteamOS"
+          }
+        }
+      }
+    },
+    "Sets 1280 × 720 resolution with MetalFX upscaling and a 2 GB shader cache to save unified memory." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Устанавливает разрешение 1280 × 720 с апскейлингом MetalFX и кэш шейдеров 2 ГБ для экономии объединённой памяти."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将分辨率设为 1280 × 720、开启 MetalFX 超分辨率并将着色器缓存设为 2 GB，以节省统一内存。"
           }
         }
       }
@@ -9398,6 +9494,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "重试"
+          }
+        }
+      }
+    },
+    "Tunes VM memory (3.5 GB auto on 8 GB Macs), guest zram swap, single-threaded shader pre-caching, and faster memory reclamation to reduce swapping on 8 GB Macs." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Настраивает ОЗУ ВМ (3,5 ГБ на Mac с 8 ГБ), zram-подкачку в госте, однопоточную предкомпиляцию шейдеров и более быстрый возврат памяти для снижения подкачки на Mac с 8 ГБ."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "调整虚拟机内存（8 GB Mac 自动设为 3.5 GB）、客体机 zram 交换分区、单线程着色器预编译以及更快的内存回收，以减少 8 GB Mac 的交换占用。"
           }
         }
       }

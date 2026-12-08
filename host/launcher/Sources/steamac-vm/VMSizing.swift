@@ -10,6 +10,8 @@ enum VMSizing {
     struct Host: Equatable {
         /// Physical RAM, bytes (hw.memsize).
         var memBytes: UInt64
+        /// Hosts with at most 10 GiB RAM (e.g. 8 GB M1) default to low-memory optimizations.
+        var isLowMemory: Bool { memBytes <= VMSizing.lowMemoryHostBytes }
         /// Cores that are not efficiency cores (every hw.perflevelN except the "Efficiency"
         /// level: newer chips can have more than one fast level, STEAMAC-2K); nil when the
         /// perflevel sysctls are missing.
@@ -32,8 +34,21 @@ enum VMSizing {
     }
 
     static let minAutoMemMiB = 4096, maxAutoMemMiB = 16384
+    static let lowMemoryHostBytes: UInt64 = 10 << 30
+    static let lowMemoryAutoMemMiB = 3584
+    static let minCustomMemMiB = 2048, memStepMiB = 512
     /// Fewer than 4 vCPUs leave Steam's UI loading for minutes (STEAMAC-2K: 2 vCPUs on a 12-core Mac).
     static let minAutoCPUs = 4, maxAutoCPUs = 8
+
+    static func maxCustomMemMiB(_ host: Host) -> Int {
+        max(4096, (Int(host.memBytes >> 30) - 4) * 1024)
+    }
+
+    static func formatGiB(_ memMiB: Int) -> String {
+        if memMiB % 1024 == 0 { return "\(memMiB / 1024)" }
+        if memMiB % 1024 == 512 { return "\(memMiB / 1024).5" }
+        return String(format: "%.1f", Double(memMiB) / 1024.0)
+    }
     /// macOS, the launcher, driver-internal allocations and other apps need room besides
     /// guest RAM and Vulkan heaps. Keep at least 3 GiB, or a quarter of a larger Mac.
     static func hostReserveMiB(_ host: Host) -> Int {
@@ -55,6 +70,13 @@ enum VMSizing {
         let halfMiB = Int(host.memBytes >> 21)
         let rounded = (halfMiB + 512) / 1024 * 1024
         return min(maxAutoMemMiB, max(minAutoMemMiB, rounded))
+    }
+
+    /// Automatic VM RAM when low-memory mode is enabled: on an 8 GB Mac, 3.5 GiB (3584 MiB)
+    /// leaves 1.5 GiB for the GPU budget alongside the 3 GiB host reserve.
+    static func autoMemMiB(_ host: Host, lowMemory: Bool) -> Int {
+        if lowMemory && host.isLowMemory { return lowMemoryAutoMemMiB }
+        return autoMemMiB(host)
     }
 
     /// One vCPU per performance core, 2...8: M1 / M2 / M3 / M4 (4 P) → 4, Pro chips → 6-8, Max → 8.
@@ -110,6 +132,15 @@ enum VMSizing {
             failures.append("sizing: \(p.map(String.init) ?? "-")P/\(n) cores → \(autoCPUs(host(16, p, n))) vCPUs, want \(want)")
         }
         let air = host(8, 4, 8)
+        if !air.isLowMemory || host(16, 4, 8).isLowMemory { failures.append("sizing: isLowMemory threshold wrong") }
+        if autoMemMiB(air, lowMemory: true) != 3584 || autoMemMiB(host(16, 4, 8), lowMemory: true) != 8192 {
+            failures.append("sizing: lowMemory autoMemMiB wrong")
+        }
+        if gpuBudgetMiB(memMiB: 3584, host: air) != 1536 || gpuBudgetMiB(memMiB: 3072, host: air) != 2048 {
+            failures.append("sizing: lowMemory GPU budget wrong")
+        }
+        if memWarning(memMiB: 3072, host: air) != nil { failures.append("sizing: 2 GiB GPU budget at 3 GiB VM warned") }
+        if formatGiB(3584) != "3.5" || formatGiB(4096) != "4" { failures.append("sizing: formatGiB wrong") }
         if memWarning(memMiB: 4096, host: air) == nil { failures.append("sizing: 1 GiB GPU budget on an 8 GB Mac not warned") }
         if memWarning(memMiB: 5120, host: air) == nil { failures.append("sizing: 5 GB on an 8 GB Mac not warned") }
         if memWarning(memMiB: 16384, host: host(36, 10, 14)) != nil { failures.append("sizing: 16 GB on a 36 GB Mac warned") }

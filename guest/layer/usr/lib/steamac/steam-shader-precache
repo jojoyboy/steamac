@@ -16,7 +16,7 @@ last complete replay, with /usr/lib/steamac/fossilize-replay at nice 10. A game 
 the replay at once (its whole process group); the title is replayed again later. Completed titles
 are remembered by their archives' names, sizes and mtimes in $STATE/shader-precache.json. The
 launcher shows the Mac side as "Compiling shaders…" (its count of KosmicKrisp programs).
-Test overrides: STEAMAC_STEAM_ROOT, STEAMAC_GFX_STATE, STEAMAC_CGROUP_ROOT, STEAMAC_REPLAYER.
+Test overrides: STEAMAC_STEAM_ROOT, STEAMAC_GFX_STATE, STEAMAC_CGROUP_ROOT, STEAMAC_REPLAYER, STEAMAC_CMDLINE, STEAMAC_MEMINFO.
 """
 import json
 import os
@@ -28,6 +28,8 @@ import time
 
 CHECK_SECONDS = 30
 POLL_SECONDS = 2
+LOW_MEM_KIB = 4718592
+MIN_PRECACHE_AVAIL_MIB = 512
 # Steam's own scopes: the client (0) and Steamworks Common Redistributables (769).
 NOT_GAMES = {0, 769}
 
@@ -47,6 +49,39 @@ def state_path():
 
 def replayer():
     return os.environ.get("STEAMAC_REPLAYER") or "/usr/lib/steamac/fossilize-replay"
+
+
+def _meminfo_kib(key):
+    path = Path(os.environ.get("STEAMAC_MEMINFO") or "/proc/meminfo")
+    try:
+        for line in path.read_text().splitlines():
+            if line.startswith(key + ":"):
+                parts = line.split()
+                if len(parts) >= 2 and parts[1].isdigit():
+                    return int(parts[1])
+    except OSError:
+        pass
+    return None
+
+
+def low_memory():
+    """True when booted with steamac.low_mem=1, or MemTotal <= 4.5 GiB without steamac.low_mem=0."""
+    path = Path(os.environ.get("STEAMAC_CMDLINE") or "/proc/cmdline")
+    try:
+        words = path.read_text().split()
+    except OSError:
+        words = []
+    if "steamac.low_mem=0" in words:
+        return False
+    if "steamac.low_mem=1" in words:
+        return True
+    total = _meminfo_kib("MemTotal")
+    return total is not None and total <= LOW_MEM_KIB
+
+
+def mem_available_mib():
+    kib = _meminfo_kib("MemAvailable")
+    return None if kib is None else kib // 1024
 
 
 def game_running(root=None):
@@ -133,7 +168,7 @@ def pending(state):
 
 def replay(appid, files):
     """True when the replay finished; False when a game started (stopped) or it failed."""
-    threads = max(1, (os.cpu_count() or 2) - 1)
+    threads = 1 if low_memory() else max(1, (os.cpu_count() or 2) - 1)
     cmd = [replayer(), "--num-threads", str(threads), "--master-process", "--quiet-slave",
            *map(str, files)]
     started = time.monotonic()
@@ -165,9 +200,15 @@ def replay(appid, files):
 
 def run_once(state):
     """Replays what changed while no game runs; True if it ran to the end."""
+    low = low_memory()
     for appid, files, sig in pending(state):
         if game_running():
             return False
+        if low:
+            avail = mem_available_mib()
+            if avail is not None and avail < MIN_PRECACHE_AVAIL_MIB:
+                log(f"deferring precache: only {avail} MiB MemAvailable (< {MIN_PRECACHE_AVAIL_MIB} MiB)")
+                return False
         if replay(appid, files):
             state[appid] = sig
             save_state(state)
